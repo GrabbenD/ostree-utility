@@ -11,7 +11,7 @@ RUN curl https://gitlab.archlinux.org/archlinux/packaging/packages/pacman/-/raw/
 
 # Perform a clean system installation with latest Arch Linux packages in chroot to correctly execute hooks, this uses host's Pacman
 RUN pacman --noconfirm --sync --needed arch-install-scripts \
- && pacstrap -K -P /mnt base \
+ && pacstrap -K -P /mnt base base-devel linux-firmware fwupd \
  && cp -av /etc/pacman.d/ /mnt/etc/
 
 # |
@@ -23,14 +23,15 @@ FROM scratch AS base
 COPY --from=rootfs /mnt /
 
 # Clock
-ARG SYSTEM_OPT_TIMEZONE
-RUN ln --symbolic --force /usr/share/zoneinfo/${SYSTEM_OPT_TIMEZONE} /etc/localtime
+# Define o fuso horário para o Brasil (Mato Grosso)
+RUN ln --symbolic --force /usr/share/zoneinfo/America/Cuiaba /etc/localtime
 
 # Keymap hook
-ARG SYSTEM_OPT_KEYMAP
-RUN echo "KEYMAP=${SYSTEM_OPT_KEYMAP}" > /etc/vconsole.conf
+# Define o layout do teclado para o padrão brasileiro ABNT2
+RUN echo "KEYMAP=br-abnt2" > /etc/vconsole.conf
 
 # Language
-RUN echo 'LANG=en_US.UTF-8' > /etc/locale.conf \
- && echo 'en_US.UTF-8 UTF-8' > /etc/locale.gen \
+# Define o idioma e local para Português do Brasil
+RUN echo 'LANG=pt_BR.UTF-8' > /etc/locale.conf \
+ && echo 'pt_BR.UTF-8 UTF-8' > /etc/locale.gen \
  && locale-gen

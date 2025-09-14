@@ -1,160 +1,156 @@
-## OSTree in Arch Linux using Podman
+-----
 
-Massive shout-out to [M1cha](https://github.com/M1cha/) for making this possible ([M1cha/archlinux-ostree](https://github.com/M1cha/archlinux-ostree)).
+# RAGostree-utility
 
-### Overview
 
-This is a helper script which aids in curating your own setup by demonstrating how to:
-1. Build an immutable OSTree image by using rootfs from a Podman Containerfile.
-2. Partition and prepare UEFI/GPT disks for a minimal OSTree host system.
-3. Generate OSTree repository in a empty filesystem.
-4. Integrate OSTree with GRUB2 bootloader.
-5. Upgrade an existing OSTree repository with a new rootfs image.
+**RAGLinux** é um sistema operacional baseado em **Arch Linux** com uma abordagem moderna e robusta: um sistema de arquivos raiz **imutável**, gerenciado de forma atômica pelo **OSTree** e construído com a flexibilidade do **Podman**.
 
-### Disk structure
+O objetivo deste projeto é fornecer a estabilidade de um sistema imutável, onde as atualizações são seguras e reversíveis, combinada com a vasta gama de pacotes e a filosofia "faça você mesmo" do Arch Linux.
 
-```console
-/
-├── boot
-│   └── efi
-└── ostree
-    ├── deploy
-    │   └── archlinux
-    └── repo
-        ├── config
-        ├── extensions
-        ├── objects
-        ├── refs
-        ├── state
-        └── tmp
+-----
+
+## 🌟 Principais Características
+
+  * **Sistema Imutável**: O diretório raiz (`/`) é montado como somente leitura, prevenindo modificações acidentais e garantindo que cada "versão" do sistema seja consistente e testada.
+  * **Atualizações Atômicas**: As atualizações são aplicadas em uma nova "árvore" do sistema. A mudança para a nova versão ocorre em uma única operação (geralmente na reinicialização), eliminando o risco de um sistema quebrar no meio de uma atualização.
+  * **Rollbacks Simples**: Se uma atualização causar problemas, reverter para a versão anterior funcional é um comando simples e instantâneo.
+  * **Construção via Containers**: A imagem base do sistema é construída dentro de um container Podman, garantindo um ambiente de build limpo, reprodutível e isolado.
+  * **Separação Clara**: O sistema operacional é estritamente separado dos dados e configurações do usuário, que residem em subvolumes Btrfs separados (`/home`, `/var`).
+
+-----
+
+## 🛠️ Tecnologias Utilizadas
+
+  * **Base System**: [Arch Linux](https://archlinux.org/)
+  * **Gerenciamento Atômico**: [OSTree](https://ostreedev.github.io/ostree/)
+  * **Sistema de Arquivos**: [Btrfs](https://btrfs.wiki.kernel.org/)
+  * **Construção (Build)**: [Podman](https://podman.io/)
+  * **Bootloader**: [GRUB](https://www.gnu.org/software/grub/)
+
+-----
+
+## 🚀 Estrutura do Projeto
+
+```
+raglinux/
+├── raglinux.sh             # Script principal de instalação e gerenciamento
+├── Containerfile.base      # Define a imagem base do sistema (pacotes e configs)
+├── post-install.sh         # (Opcional) Script para configurações pós-instalação
+├── archlinux/              # Configurações específicas do Arch
+├── cachyos/                # (Opcional) Configurações para builds alternativas
+└── Containerfile.host.example # Exemplo para customizações do host
 ```
 
-### Persistence
+-----
 
-Everything is deleted between deployments **except** for:
-- `/dev` partitions which OSTree does not reside on are untouched.
-- `/etc` only if `--merge` option is specified.
-- `/home` is symlinked to `/var/home` (see below).
-- `/var` data here is mounted from `/ostree/deploy/archlinux/var` to avoid duplication.
+## ⚙️ Uso e Gerenciamento
 
-Notes:
-- `/var/cache/podman` is populated _only_ after the first deployment (to avoid including old data from the build machine), this speeds up consecutive builds.
-- `/var/lib/containers` same as above but for Podman layers and images. Base images are updated automatically during `upgrade` command.
+O script `raglinux.sh` é a principal ferramenta para interagir com o sistema em nível de build e deploy.
 
-### Technology stack
+### Instalação Inicial
 
-- OSTree
-- Podman with CRUN and Native-Overlayfs
-- GRUB2
-- XFS _(not required)_
+Para criar o primeiro deployment do sistema em um dispositivo de bloco (ex: `/dev/sda`).
 
-### Motivation
-
-My vision is to build a secure and minimal base system which is resilient against breakage and provides setup automation to reduce the burden of doing manual tasks. This can be achieved by:
-
-- Git.
-- Read-only system files.
-- Restore points.
-- Automatic deployment, installation & configuration.
-- Using only required components like kernel/firmware/driver, microcode and GGC in the base.
-- Doing the rest in temporary namespaces such as Podman.
-
-### Goal
-
-- Reproducible deployments.
-- Versioned rollbacks.
-- Immutable filesystem.
-- Distribution agnostic toolset.
-- Configuration management.
-- Rootfs creation via containers.
-- Each deployment does a factory reset of system's configuration _(unless overridden)_.
-
-### Similar projects
-
-- **[Elemental Toolkit](https://github.com/rancher/elemental-toolkit)**
-- **[KairOS](https://github.com/kairos-io/kairos)**
-- **[BootC](https://github.com/containers/bootc)**
-- [NixOS](https://nixos.org)
-- [ABRoot](https://github.com/Vanilla-OS/ABRoot)
-- [Transactional Update + BTRFS snapshots](https://microos.opensuse.org)
-- [AshOS](https://github.com/ashos/ashos)
-- [LinuxKit](https://github.com/linuxkit/linuxkit)
-
-## Usage
-
-1. **Boot into any Arch Linux system:**
-
-   For instance, using a live CD/USB ISO image from: [Arch Linux Downloads](https://archlinux.org/download).
-
-2. **Clone this repository:**
-
-   ```console
-   $ sudo pacman -Sy git
-   $ git clone https://github.com/GrabbenD/ostree-utility.git && cd ostree-utility
-   ```
-
-3. **Find `ID-LINK` for installation device where OSTree image will be deployed:**
-
-   ```console
-   $ lsblk -o NAME,TYPE,FSTYPE,MODEL,ID-LINK,SIZE,MOUNTPOINTS,LABEL
-   NAME   TYPE FSTYPE MODEL        ID-LINK                                        SIZE MOUNTPOINTS LABEL
-   sdb    disk        Virtual Disk scsi-360022480c22be84f8a61b39bbaed612f         300G
-   ├─sdb1 part vfat                scsi-360022480c22be84f8a61b39bbaed612f-part1   256M             SYS_BOOT
-   ├─sdb2 part xfs                 scsi-360022480c22be84f8a61b39bbaed612f-part2  24.7G             SYS_ROOT
-   └─sdb3 part xfs                 scsi-360022480c22be84f8a61b39bbaed612f-part3   275G             SYS_HOME
-   ```
-
-4. **Perform a takeover installation:**
-
-   **⚠️ WARNING ⚠️**
-
-   `ostree.sh` is destructive and has no prompts while partitioning the specified disk, **proceed with caution**:
-
-   ```console
-   $ chmod +x ostree.sh
-   $ sudo ./ostree.sh install --dev scsi-360022480c22be84f8a61b39bbaed612f
-   ```
-
-   ⚙️ Update your BIOS boot order to access the installation.
-
-   💡 Default login is: `root` / `ostree`
-
-   💡 Use different Containerfile(s) with `--file FILE1:TAG1,FILE2:TAG2` option
-
-5. **Upgrade an existing installation:**
-
-   While booted into a OSTree system, use:
-
-   ```console
-   $ sudo ./ostree.sh upgrade
-   ```
-
-   💡 Use `--merge` option to preserve contents of `/etc`
-
-6. **Revert to previous commit:**
-
-   To undo the latest deployment _(0)_; boot into the previous configuration _(1)_ and execute:
-
-   ```console
-   $ sudo ./ostree.sh revert
-   ```
-
-## Tips
-
-### Read-only
-
-This attribute can be temporarily removed with Overlay filesystem which allows you to modify read-only paths without persisting the changes:
-
-```console
-$ ostree admin unlock
+```bash
+# Exemplo de uso
+./raglinux.sh install --dev /dev/sda --keymap br-abnt2 --time America/Sao_Paulo
 ```
 
-### Outdated repository cache
+### Atualizando o Sistema (Upgrade)
 
-> `error: failed retrieving file '{name}.pkg.tar.zst' from {source} : The requested URL returned error: 404`
+Isso irá construir uma nova imagem, criar um novo commit no OSTree e prepará-lo para ser o próximo boot.
 
-Your persistent cache is out of sync with upstream, this can be resolved with:
-
-```console
-$ ./ostree.sh upgrade --no-podman-cache
+```bash
+# Cria um novo commit OSTree com as últimas atualizações
+./raglinux.sh upgrade
 ```
+
+Após o upgrade, reinicie o sistema para aplicar a nova versão.
+
+### Revertendo uma Atualização (Rollback)
+
+Caso a última atualização apresente algum problema, você pode facilmente reverter.
+
+```bash
+# Reverte para o deployment anterior (marcado como 0)
+./raglinux.sh revert
+```
+
+### Opções do Script `raglinux.sh`
+
+| Opção | Argumento Longo | Descrição | Padrão |
+| :--- | :--- | :--- |:--- |
+| `-b` | `--base-os` | Nome do sistema operacional para o repositório OSTree. | `raglinux` |
+| `-c` | `--cmdline` | Argumentos extras para a linha de comando do Kernel. | |
+| `-d` | `--dev` | Dispositivo de bloco (SCSI/NVMe) para a instalação. | |
+| `-f` | `--file` | Caminho para o(s) `Containerfile`(s) a serem usados no build. | |
+| `-k` | `--keymap` | Layout de teclado para o console (TTY). | |
+| `-t` | `--time` | Fuso horário (Timezone) no formato `Região/Cidade`. | |
+| `-m` | `--merge` | Mantém o diretório `/etc` durante um upgrade. | |
+| `-n` | `--no-cache` | Ignora o cache do Pacman e do Podman durante o build. | |
+| `-q` | `--quiet` | Reduz a quantidade de logs exibidos na saída. | |
+
+-----
+
+## 📦 Gerenciamento de Aplicações
+
+Em um sistema imutável, o gerenciamento de pacotes tradicional (`pacman -S ...`) não é usado diretamente no sistema host. Em vez disso, a instalação de aplicações de usuário é feita de forma isolada:
+
+  * **Flatpak**: O método recomendado para aplicações gráficas. Elas rodam em seu próprio sandbox e não alteram o sistema base.
+  * **Podman / Distrobox**: Ideal para ferramentas de linha de comando e ambientes de desenvolvimento. Crie containers com as distribuições e pacotes que precisar, sem "sujar" o sistema host.
+  * **Binários em `/home`**: Para aplicações simples que não requerem dependências complexas, você pode executá-las a partir do seu diretório pessoal.
+
+-----
+
+## 🗂️ Estrutura do Sistema de Arquivos (Pós-instalação)
+
+O RAGLinux utiliza subvolumes Btrfs para separar os dados do sistema.
+
+  * `/` (raiz): **Imutável**. Gerenciado pelo OSTree.
+  * `/home`: Subvolume `@home`. **Mutável**. Armazena os arquivos e configurações dos usuários.
+  * `/var`: Subvolume `@var`. **Mutável**. Contém dados variáveis como logs, caches de aplicações, etc.
+  * `/ostree`: Subvolume `@ostree`. Contém os deployments (versões) do sistema operacional.
+  * `/boot/efi`: Partição EFI para o bootloader.
+
+-----
+
+## 🧠 Desafios Resolvidos Durante o Desenvolvimento
+
+1.  **Espaço Insuficiente no LiveCD (`airootfs`)**
+
+      * **Problema**: O ambiente de instalação do Arch tem um `tmpfs` limitado, que estourava durante o build do container.
+      * **Solução**: Direcionar o diretório temporário e a raiz do Podman para o disco de destino (`/mnt`), que possui espaço de sobra.
+        ```bash
+        export TMPDIR=/mnt/podman/tmp
+        # Configurar /mnt/podman como storage root do Podman
+        ```
+
+2.  **Volume do Podman Não Encontrado**
+
+      * **Problema**: O Podman não conseguia montar o cache do Pacman pois o diretório de destino não existia no host antes do build.
+      * **Solução**: Criar manualmente a estrutura de diretórios do cache antes de invocar o comando `podman build`.
+        ```bash
+        mkdir -p /mnt/podman/var/cache/pacman
+        ```
+
+3.  **GRUB Não se Instalava Corretamente no Chroot**
+
+      * **Problema**: O comando `grub-mkconfig` falhava por não encontrar os dispositivos e informações do sistema quando executado de um chroot simples.
+      * **Solução**: Fazer o bind mount dos pseudo-sistemas de arquivos (`/dev`, `/proc`, `/sys`) do host para dentro do ambiente chroot antes de executar o comando.
+        ```bash
+        for i in /dev /proc /sys; do mount -o bind $i ${DEPLOY_PATH}${i}; done
+        chroot ${DEPLOY_PATH} grub-mkconfig -o /boot/efi/EFI/grub/grub.cfg
+        ```
+
+-----
+
+## 🌐 Configurações Padrão
+
+  * **Espelho Brasileiro do Pacman**: Para garantir downloads mais rápidos, o `pacman.conf` é configurado por padrão para utilizar o espelho `br.mirrors.cicku.me`.
+  * **Pacotes Base**: A imagem (`Containerfile.base`) inclui um sistema funcional com Plasma Desktop (KDE), ferramentas de containerização (Podman, Distrobox), Pipewire para áudio e outros utilitários essenciais.
+
+-----
+
+### Autor
+
+Gabriel Aguiar Rocha – [GitHub](https://github.com/gabrielrocha)
